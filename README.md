@@ -4,23 +4,37 @@ This repository demonstrates different approaches to cancel long-running WebAsse
 
 ## Examples
 
-### 1. Cancel Task (Recommended)
-Uses Emscripten's `emscripten_set_main_loop` to integrate with the browser's event loop.
+### 1. Worker Terminate (Simplest)
+Immediately terminates the entire worker thread using `worker.terminate()`.
 
-**Location:** `examples/cancel-task/`
+**Location:** `cases/terminate/`
 
 **Key Features:**
-- Lower overhead
-- Browser event loop integration  
-- Periodic cancellation checks
-- Good balance of performance and responsiveness
+- Simplest implementation (one line)
+- Instant cancellation
+- No WASM modifications needed
+- No special headers required
+- **Destructive** - loses all state
 
-[View Example →](examples/cancel-task/)
+[View Example →](cases/terminate/)
 
-### 2. Periodic Callback (Advanced)
+### 2. Shared Memory + Atomics (Cooperative)
+Uses SharedArrayBuffer and Atomics for cooperative cancellation with polling.
+
+**Location:** `cases/shared-memory/`
+
+**Key Features:**
+- Graceful cancellation with cleanup
+- Uses `emscripten_set_main_loop`
+- Browser event loop integration
+- **Requires COOP/COEP headers**
+
+[View Example →](cases/shared-memory/)
+
+### 3. Periodic Callback (Event-Driven)
 Worker yields after each iteration and waits for main thread permission to continue.
 
-**Location:** `examples/periodic-callback/`
+**Location:** `cases/periodic-callback/`
 
 **Key Features:**
 - Maximum responsiveness
@@ -28,45 +42,67 @@ Worker yields after each iteration and waits for main thread permission to conti
 - Higher message-passing overhead
 - Immediate cancellation response
 
-[View Example →](examples/periodic-callback/)
+[View Example →](cases/periodic-callback/)
 
 ## Quick Start
 
-1. **Build the examples:**
+1. **Activate Emscripten SDK:**
    ```bash
-   cd examples/cancel-task
+   source emsdk/emsdk_env.sh
+   ```
+
+2. **Build an example:**
+   ```bash
+   # Terminate example (simplest)
+   cd cases/terminate
+   ./build-terminate-task.sh
+   
+   # Shared memory example (requires special headers)
+   cd cases/shared-memory
    ./build-cancel-task.sh
    
-   cd ../periodic-callback
+   # Periodic callback example
+   cd cases/periodic-callback
    ./build-periodic-callback.sh
    ```
 
-2. **Start a web server:**
+3. **Run the examples:**
    ```bash
-   # From project root
+   # For terminate and periodic-callback examples
    python3 -m http.server 8000
+   
+   # For shared-memory example (requires COOP/COEP headers)
+   cd cases/shared-memory
+   python3 server.py
    ```
 
-3. **Open in browser:**
-   - Main index: http://localhost:8000/
-   - Cancel Task: http://localhost:8000/examples/cancel-task/cancel-task.html
-   - Periodic Callback: http://localhost:8000/examples/periodic-callback/periodic-callback.html
+4. **Open in browser:**
+   - Terminate: http://localhost:8000/cases/terminate/terminate-task.html
+   - Shared Memory: http://localhost:8000/cancel-task.html
+   - Periodic Callback: http://localhost:8000/cases/periodic-callback/periodic-callback.html
 
 ## Project Structure
 
 ```
-wasm-test/
-├── index.html                          # Main landing page
+wasm-cancel/
 ├── README.md                           # This file
-├── examples/
-│   ├── cancel-task/                    # Example 1: Main loop approach
+├── cases/
+│   ├── terminate/                      # Example 1: worker.terminate()
+│   │   ├── terminate-task.c
+│   │   ├── terminate-task.html
+│   │   ├── terminate-task.js
+│   │   ├── terminate-worker.js
+│   │   ├── build-terminate-task.sh
+│   │   └── README.md
+│   ├── shared-memory/                  # Example 2: SharedArrayBuffer + Atomics
 │   │   ├── cancel-task.c
 │   │   ├── cancel-task.html
 │   │   ├── cancel-task.js
 │   │   ├── cancel-worker.js
 │   │   ├── build-cancel-task.sh
+│   │   ├── server.py                   # Required for COOP/COEP headers
 │   │   └── README.md
-│   └── periodic-callback/              # Example 2: Yield-and-wait approach
+│   └── periodic-callback/              # Example 3: Yield-and-wait pattern
 │       ├── periodic-callback.c
 │       ├── periodic-callback.html
 │       ├── periodic-callback-main.js
@@ -78,17 +114,26 @@ wasm-test/
 
 ## Which Example Should I Use?
 
-### Use Cancel Task if:
-- You want good performance with reasonable responsiveness
-- You're comfortable with Emscripten's main loop API
-- You want lower message-passing overhead
-- You need periodic checks (e.g., every N iterations)
+### Use Worker Terminate if:
+- You want the simplest possible implementation
+- Instant cancellation is more important than cleanup
+- Recreating the worker is acceptable
+- You don't need to save partial results
+- No special server headers are available
+
+### Use Shared Memory + Atomics if:
+- You need graceful cancellation with cleanup
+- You can set COOP/COEP headers on your server
+- Worker initialization is expensive (want to reuse)
+- You need to save partial results before stopping
+- You want cooperative cancellation
 
 ### Use Periodic Callback if:
 - You need immediate cancellation response
 - You prefer a fully event-driven architecture
 - You want main thread to control every step
 - Overhead from message passing is acceptable
+- No special server headers are available
 
 ## Requirements
 
@@ -100,11 +145,15 @@ wasm-test/
 
 ## Browser Compatibility
 
-All examples work in modern browsers without special headers:
-- Chrome 57+
-- Firefox 52+
-- Safari 11+
-- Edge 16+
+### Worker Terminate & Periodic Callback
+Works in all modern browsers without special headers:
+- Chrome 57+, Firefox 52+, Safari 11+, Edge 16+
+
+### Shared Memory + Atomics
+Requires browsers with SharedArrayBuffer support AND server headers:
+- Chrome 68+, Firefox 79+, Safari 15.2+, Edge 79+
+- **Requires** `Cross-Origin-Opener-Policy: same-origin`
+- **Requires** `Cross-Origin-Embedder-Policy: require-corp`
 
 ## Learn More
 

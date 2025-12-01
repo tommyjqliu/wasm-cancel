@@ -4,8 +4,16 @@
 
 echo "Building cancel-task.c to WebAssembly..."
 
-# Source the emsdk environment
-source ./emsdk/emsdk_env.sh
+# Source the emsdk environment if not already activated
+if ! command -v emcc &> /dev/null; then
+    if [ -f "../../emsdk/emsdk_env.sh" ]; then
+        source ../../emsdk/emsdk_env.sh
+    else
+        echo "Error: emcc not found. Please activate emsdk first:"
+        echo "  source ../../emsdk/emsdk_env.sh"
+        exit 1
+    fi
+fi
 
 # Compile the C code to WASM
 # -s ENVIRONMENT='web,worker' allows the module to work in both contexts
