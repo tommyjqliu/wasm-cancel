@@ -1,0 +1,247 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>WASM Cancelable Task with SharedArrayBuffer Demo</title>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            max-width: 900px;
+            margin: 50px auto;
+            padding: 20px;
+        }
+        h1 {
+            color: #333;
+        }
+        .description {
+            background-color: #e8f4f8;
+            padding: 15px;
+            border-left: 4px solid #0066cc;
+            margin-bottom: 20px;
+        }
+        .description h2 {
+            margin-top: 0;
+            color: #0066cc;
+        }
+        .description ul {
+            margin: 10px 0;
+        }
+        .controls {
+            margin: 20px 0;
+        }
+        button {
+            padding: 10px 20px;
+            margin-right: 10px;
+            font-size: 16px;
+            cursor: pointer;
+        }
+        button:disabled {
+            opacity: 0.5;
+            cursor: not-allowed;
+        }
+        #status {
+            margin-top: 20px;
+            padding: 15px;
+            background-color: #f0f0f0;
+            border-radius: 5px;
+            min-height: 50px;
+        }
+        .log {
+            margin-top: 20px;
+            padding: 15px;
+            background-color: #f9f9f9;
+            border: 1px solid #ddd;
+            border-radius: 5px;
+            max-height: 400px;
+            overflow-y: auto;
+            font-family: monospace;
+            font-size: 14px;
+        }
+        .log-entry {
+            margin: 5px 0;
+        }
+        .log-entry.info {
+            color: #0066cc;
+        }
+        .log-entry.success {
+            color: #008800;
+        }
+        .log-entry.error {
+            color: #cc0000;
+        }
+        .log-entry.warning {
+            color: #cc6600;
+        }
+        input[type="number"] {
+            padding: 8px;
+            font-size: 16px;
+            width: 150px;
+        }
+    </style>
+</head>
+<body>
+    <h1>🚀 WASM Cancelable Task with SharedArrayBuffer</h1>
+    
+    <div class="description">
+        <h2>How This Works</h2>
+        <ul>
+            <li><strong>Main Thread</strong> creates a SharedArrayBuffer and sends it to the Worker</li>
+            <li><strong>Worker Thread</strong> runs WASM long-running task</li>
+            <li><strong>WASM C Code</strong> periodically calls a JavaScript function to check cancellation</li>
+            <li><strong>JS Function</strong> in worker reads SharedArrayBuffer using Atomics.load()</li>
+            <li><strong>Main Thread</strong> sets cancel flag using Atomics.store() when user clicks Cancel</li>
+            <li><strong>Result:</strong> Instant cancellation without polling!</li>
+        </ul>
+    </div>
+    
+    <div class="controls">
+        <label for="iterations">Iterations:</label>
+        <input type="number" id="iterations" value="1000000000" min="1000" step="1000000">
+        <br><br>
+        <button id="startBtn">Start Task</button>
+        <button id="cancelBtn" disabled>Cancel Task</button>
+    </div>
+    
+    <div id="status">
+        <strong>Status:</strong> <span id="statusText">Ready</span>
+    </div>
+    
+    <div class="log">
+        <div class="log-entry info">Log messages will appear here...</div>
+    </div>
+
+    <script>
+        let worker = null;
+        let startTime = null;
+        let sharedBuffer = null; // SharedArrayBuffer for cancel flag
+        let cancelFlagArray = null; // Int32Array view of SharedArrayBuffer
+
+        const startBtn = document.getElementById('startBtn');
+        const cancelBtn = document.getElementById('cancelBtn');
+        const statusText = document.getElementById('statusText');
+        const iterationsInput = document.getElementById('iterations');
+        const logContainer = document.querySelector('.log');
+
+        function addLog(message, type = 'info') {
+            const entry = document.createElement('div');
+            entry.className = `log-entry ${type}`;
+            const timestamp = new Date().toLocaleTimeString();
+            entry.textContent = `[${timestamp}] ${message}`;
+            logContainer.appendChild(entry);
+            logContainer.scrollTop = logContainer.scrollHeight;
+        }
+
+        function updateStatus(text) {
+            statusText.textContent = text;
+        }
+
+        function initWorker() {
+            if (worker) {
+                worker.terminate();
+            }
+
+            // Check if SharedArrayBuffer is available
+            if (typeof SharedArrayBuffer === 'undefined') {
+                addLog('❌ SharedArrayBuffer is not available!', 'error');
+                addLog('You need to serve this page with these HTTP headers:', 'warning');
+                addLog('  Cross-Origin-Opener-Policy: same-origin', 'warning');
+                addLog('  Cross-Origin-Embedder-Policy: require-corp', 'warning');
+                addLog('Run: python3 server.py', 'info');
+                updateStatus('SharedArrayBuffer not available - use server.py');
+                startBtn.disabled = true;
+                return;
+            }
+
+            // Create SharedArrayBuffer for the cancel flag (4 bytes for Int32)
+            sharedBuffer = new SharedArrayBuffer(4);
+            cancelFlagArray = new Int32Array(sharedBuffer);
+            
+            // Initialize cancel flag to 0 (not canceled)
+            Atomics.store(cancelFlagArray, 0, 0);
+            addLog('Created SharedArrayBuffer for cancel flag', 'info');
+
+            worker = new Worker('cancel-worker.js');
+
+            worker.onmessage = (e) => {
+                const { type, result, iterations, message } = e.data;
+
+                switch (type) {
+                    case 'ready':
+                        addLog('WASM module loaded in worker', 'success');
+                        // Send SharedArrayBuffer to worker
+                        worker.postMessage({ 
+                            cmd: 'init', 
+                            sharedBuffer: sharedBuffer 
+                        });
+                        break;
+
+                    case 'initialized':
+                        addLog('Worker initialized with SharedArrayBuffer', 'success');
+                        updateStatus('Ready');
+                        break;
+
+                    case 'started':
+                        startTime = performance.now();
+                        addLog(`Task started with ${iterations.toLocaleString()} iterations`, 'info');
+                        updateStatus('Running...');
+                        startBtn.disabled = true;
+                        cancelBtn.disabled = false;
+                        break;
+
+                    case 'completed':
+                        const elapsed = ((performance.now() - startTime) / 1000).toFixed(2);
+                        addLog(`✅ Task completed! Result: ${result}, Time: ${elapsed}s`, 'success');
+                        updateStatus(`Completed (${elapsed}s)`);
+                        startBtn.disabled = false;
+                        cancelBtn.disabled = true;
+                        break;
+
+                    case 'canceled':
+                        const cancelElapsed = ((performance.now() - startTime) / 1000).toFixed(2);
+                        addLog(`⚠️ Task was canceled after ${cancelElapsed}s`, 'warning');
+                        updateStatus('Canceled');
+                        startBtn.disabled = false;
+                        cancelBtn.disabled = true;
+                        break;
+
+                    case 'error':
+                        addLog(`❌ Error: ${message}`, 'error');
+                        updateStatus('Error');
+                        startBtn.disabled = false;
+                        cancelBtn.disabled = true;
+                        break;
+                }
+            };
+
+            worker.onerror = (error) => {
+                addLog(`Worker error: ${error.message}`, 'error');
+                updateStatus('Error');
+                startBtn.disabled = false;
+                cancelBtn.disabled = true;
+            };
+        }
+
+        startBtn.addEventListener('click', () => {
+            const iterations = parseInt(iterationsInput.value);
+            if (isNaN(iterations) || iterations < 1000) {
+                addLog('Please enter a valid number of iterations (>= 1000)', 'error');
+                return;
+            }
+            worker.postMessage({ cmd: 'start', iterations });
+        });
+
+        cancelBtn.addEventListener('click', () => {
+            // Set cancel flag in SharedArrayBuffer using Atomics.store
+            // This is instantly visible to the worker thread!
+            Atomics.store(cancelFlagArray, 0, 1);
+            addLog('🛑 Cancel flag set to 1 in SharedArrayBuffer (main thread)', 'warning');
+        });
+
+        // Initialize worker on page load
+        addLog('Initializing worker...', 'info');
+        updateStatus('Initializing...');
+        initWorker();
+    </script>
+</body>
+</html>
