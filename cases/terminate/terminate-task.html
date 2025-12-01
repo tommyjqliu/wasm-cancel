@@ -1,0 +1,263 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>WASM Cancel via Worker Terminate</title>
+    <style>
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            max-width: 800px;
+            margin: 50px auto;
+            padding: 20px;
+            background: #f5f5f5;
+        }
+        
+        h1 {
+            color: #333;
+            border-bottom: 3px solid #4CAF50;
+            padding-bottom: 10px;
+        }
+        
+        .info-box {
+            background: #e3f2fd;
+            border-left: 4px solid #2196F3;
+            padding: 15px;
+            margin: 20px 0;
+            border-radius: 4px;
+        }
+        
+        .warning-box {
+            background: #fff3cd;
+            border-left: 4px solid #ff9800;
+            padding: 15px;
+            margin: 20px 0;
+            border-radius: 4px;
+        }
+        
+        .controls {
+            background: white;
+            padding: 20px;
+            border-radius: 8px;
+            box-shadow: 0 2px 4px rgba(0,0,0,0.1);
+            margin: 20px 0;
+        }
+        
+        .input-group {
+            margin-bottom: 15px;
+        }
+        
+        label {
+            display: block;
+            margin-bottom: 5px;
+            font-weight: 500;
+            color: #555;
+        }
+        
+        input[type="number"] {
+            width: 100%;
+            padding: 10px;
+            border: 2px solid #ddd;
+            border-radius: 4px;
+            font-size: 16px;
+            box-sizing: border-box;
+        }
+        
+        .button-group {
+            display: flex;
+            gap: 10px;
+            margin-top: 20px;
+        }
+        
+        button {
+            flex: 1;
+            padding: 12px 24px;
+            font-size: 16px;
+            font-weight: 500;
+            border: none;
+            border-radius: 4px;
+            cursor: pointer;
+            transition: all 0.3s;
+        }
+        
+        #startBtn {
+            background: #4CAF50;
+            color: white;
+        }
+        
+        #startBtn:hover:not(:disabled) {
+            background: #45a049;
+        }
+        
+        #cancelBtn {
+            background: #f44336;
+            color: white;
+        }
+        
+        #cancelBtn:hover:not(:disabled) {
+            background: #da190b;
+        }
+        
+        button:disabled {
+            opacity: 0.5;
+            cursor: not-allowed;
+        }
+        
+        #status {
+            background: white;
+            padding: 20px;
+            border-radius: 8px;
+            box-shadow: 0 2px 4px rgba(0,0,0,0.1);
+            margin: 20px 0;
+            min-height: 100px;
+        }
+        
+        .status-msg {
+            padding: 8px;
+            margin: 5px 0;
+            border-radius: 4px;
+            font-family: 'Courier New', monospace;
+        }
+        
+        .status-info {
+            background: #e3f2fd;
+            color: #1976d2;
+        }
+        
+        .status-success {
+            background: #e8f5e9;
+            color: #388e3c;
+        }
+        
+        .status-error {
+            background: #ffebee;
+            color: #c62828;
+        }
+        
+        .status-warning {
+            background: #fff3cd;
+            color: #f57c00;
+        }
+    </style>
+</head>
+<body>
+    <h1>🛑 WASM Cancel via Worker Terminate</h1>
+    
+    <div class="info-box">
+        <strong>How it works:</strong> This example demonstrates the simplest (but most destructive) way to cancel a WASM task - by calling <code>worker.terminate()</code>. This immediately kills the entire worker thread, stopping all execution instantly.
+    </div>
+    
+    <div class="warning-box">
+        <strong>⚠️ Warning:</strong> Using <code>terminate()</code> is brutal - it immediately destroys the worker with no cleanup. Any data not yet sent back to the main thread is lost. The worker must be recreated to run another task.
+    </div>
+    
+    <div class="controls">
+        <div class="input-group">
+            <label for="iterations">Number of iterations:</label>
+            <input type="number" id="iterations" value="5000000" min="100000" step="100000">
+            <small style="color: #666;">Higher values = longer running task (try 5,000,000)</small>
+        </div>
+        
+        <div class="button-group">
+            <button id="startBtn">Start Task</button>
+            <button id="cancelBtn" disabled>Cancel (Terminate Worker)</button>
+        </div>
+    </div>
+    
+    <div id="status">
+        <div class="status-msg status-info">Ready. Click "Start Task" to begin.</div>
+    </div>
+
+    <script>
+        let worker = null;
+        let startTime = null;
+        
+        const startBtn = document.getElementById('startBtn');
+        const cancelBtn = document.getElementById('cancelBtn');
+        const statusDiv = document.getElementById('status');
+        const iterationsInput = document.getElementById('iterations');
+        
+        function addStatus(msg, type = 'info') {
+            const msgDiv = document.createElement('div');
+            msgDiv.className = `status-msg status-${type}`;
+            msgDiv.textContent = `[${new Date().toLocaleTimeString()}] ${msg}`;
+            statusDiv.appendChild(msgDiv);
+            statusDiv.scrollTop = statusDiv.scrollHeight;
+        }
+        
+        function createWorker() {
+            if (worker) {
+                worker.terminate();
+            }
+            
+            worker = new Worker('terminate-worker.js');
+            
+            worker.addEventListener('message', (e) => {
+                const { type, msg, result } = e.data;
+                
+                if (type === 'status') {
+                    addStatus(msg, 'info');
+                } else if (type === 'complete') {
+                    const elapsed = ((Date.now() - startTime) / 1000).toFixed(2);
+                    addStatus(`${msg} (Result: ${result}, Time: ${elapsed}s)`, 'success');
+                    startBtn.disabled = false;
+                    cancelBtn.disabled = true;
+                } else if (type === 'error') {
+                    addStatus(msg, 'error');
+                    startBtn.disabled = false;
+                    cancelBtn.disabled = true;
+                }
+            });
+            
+            worker.addEventListener('error', (e) => {
+                addStatus(`Worker error: ${e.message}`, 'error');
+                startBtn.disabled = false;
+                cancelBtn.disabled = true;
+            });
+        }
+        
+        startBtn.addEventListener('click', () => {
+            const iterations = parseInt(iterationsInput.value);
+            
+            if (iterations < 100000) {
+                addStatus('Please use at least 100,000 iterations', 'error');
+                return;
+            }
+            
+            // Clear status
+            statusDiv.innerHTML = '';
+            
+            // Create a fresh worker
+            addStatus('Creating worker...', 'info');
+            createWorker();
+            
+            // Start the task
+            startTime = Date.now();
+            worker.postMessage({ cmd: 'start', iterations: iterations });
+            
+            startBtn.disabled = true;
+            cancelBtn.disabled = false;
+        });
+        
+        cancelBtn.addEventListener('click', () => {
+            if (worker) {
+                const elapsed = ((Date.now() - startTime) / 1000).toFixed(2);
+                addStatus(`🛑 Calling worker.terminate() - destroying worker immediately! (${elapsed}s elapsed)`, 'warning');
+                
+                // This is the key line - immediately terminates the worker
+                worker.terminate();
+                worker = null;
+                
+                addStatus('Worker terminated. All execution stopped, no cleanup performed.', 'warning');
+                addStatus('Worker must be recreated to run another task.', 'info');
+            }
+            
+            startBtn.disabled = false;
+            cancelBtn.disabled = true;
+        });
+        
+        // Initialize
+        addStatus('Page loaded. Worker will be created when you start a task.', 'info');
+    </script>
+</body>
+</html>

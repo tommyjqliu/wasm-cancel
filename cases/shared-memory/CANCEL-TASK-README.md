@@ -132,10 +132,12 @@ This compiles `cancel-task.c` to `cancel-task.js` and `cancel-task.wasm`.
 
 ## Running
 
-1. Start a local web server:
+1. Start the provided web server with security headers:
    ```bash
-   python3 -m http.server 8000
+   python3 server.py
    ```
+   
+   **Important:** You must use `server.py` (not the standard Python HTTP server) because SharedArrayBuffer requires `Cross-Origin-Opener-Policy` and `Cross-Origin-Embedder-Policy` headers.
 
 2. Open http://localhost:8000/cancel-task.html in your browser
 
